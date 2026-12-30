@@ -9,7 +9,7 @@
 
 // How to copy the script into GeoFS (you will need to do this every time you open GeoFS):
 // 1. Select the entire script with Ctrl/Cmd+A and copy it.
-// 2. In GeoFS, open the console by pressing F12. Paste the script there and run it.
+// 2. In GeoFS, open the console by pressing F12 or Ctrl+Shift+J/Cmd+Option+J. Paste the script there and run it.
 
 // ==UserScript==
 // @name         GeoFS Autopilot Wind Correction (3.9 + 4.0)
