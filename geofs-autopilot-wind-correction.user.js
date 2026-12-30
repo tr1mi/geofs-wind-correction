@@ -8,7 +8,7 @@
 // 4. Click "Install", then reload GeoFS.
 
 // How to copy the script into GeoFS (you will need to do this every time you open GeoFS):
-// 1. Select the entire script with Crtl/Cmd+A and copy it.
+// 1. Select the entire script with Ctrl/Cmd+A and copy it.
 // 2. In GeoFS, open the console by pressing F12. Paste the script there and run it.
 
 // ==UserScript==
