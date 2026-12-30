@@ -1,4 +1,4 @@
-// SEEING THIS AS PLAIN TEXT? Either use Tampermonkey to install it, or copy the script into the GeoFS page (you'll have to paste the script every time you open GeoFS).\n\n
+// SEEING THIS AS PLAIN TEXT? Either use Tampermonkey to install it, or copy the script into the GeoFS page (you'll have to paste the script every time you open GeoFS).
 
 // How to use Tampermonkey to install this:
 // 1. Get Tampermonkey from https://www.tampermonkey.net/
