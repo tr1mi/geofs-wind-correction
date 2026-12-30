@@ -1,3 +1,16 @@
+// SEEING THIS AS PLAIN TEXT? Either use Tampermonkey to install it, or copy the script into the GeoFS page (you'll have to paste the script every time you open GeoFS).
+
+// How to use Tampermonkey to install this:
+// 1. Get Tampermonkey from https://www.tampermonkey.net/
+// 2. In Chrome or Edge, you may also need to open Tampermonkey's
+//    extension details and turn on "Allow User Scripts".
+// 3. Come back to this page and refresh it.
+// 4. Click "Install", then reload GeoFS.
+
+// How to copy the script into GeoFS (you will need to do this every time you open GeoFS):
+// 1. Select the entire script with Crtl/Cmd+A and copy it.
+// 2. In GeoFS, open the console by pressing F12. Paste the script there and run it.
+
 // ==UserScript==
 // @name         GeoFS Autopilot Wind Correction (3.9 + 4.0)
 // @namespace    geofs-wind-correction
