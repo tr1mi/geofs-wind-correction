@@ -14,8 +14,8 @@
 // ==UserScript==
 // @name         GeoFS Autopilot Wind Correction (3.9 + 4.0)
 // @namespace    geofs-wind-correction
-// @version      1
-// @description  Makes the stock autopilot's HDG and NAV courses into ground tracks by flying a wind correction angle.
+// @version      1.1
+// @description  Adds a wind correction angle to the stock autopilot so its HDG and NAV courses become ground tracks.
 // @author       hillscore/Claude
 // @match        https://geo-fs.com/geofs.php*
 // @match        https://*.geo-fs.com/geofs.php*
@@ -27,81 +27,58 @@
     'use strict';
 
     const CFG = {
-        slewDegPerSec: 6,          // fastest the correction angle may change (keeps the bank smooth)
-        maxWcaSin: 0.9,            // caps the angle at about 64 deg if the crosswind gets close to TAS
-        trimSeconds: 15,           // slowly removes any small leftover track error
-        trimLimitDeg: 8,
+        maxWcaDeg: 64,             // largest wind correction angle the script will add
         boxWidthPx: 65,            // width of the read-only correction box in the autopilot bar
-        minSpeedMs: 12,            // no correction below this TAS or ground speed (about 23 kt)
-        syncCourseOnEngage: true   // engaging the AP holds your present TRACK, not your nose heading
+        minSpeedMs: 12             // no correction below this TAS or ground speed (about 23 kt)
     };
 
     const RAD = Math.PI / 180;
-    const MS_TO_KT = 1.943844;
     const wrap360 = a => ((a % 360) + 360) % 360;
     const wrap180 = a => wrap360(a + 180) - 180;
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     const bearing = (east, north) => wrap360(Math.atan2(east, north) / RAD);
 
-    const S = { enabled: true, applied: 0, trim: 0, fresh: true, info: null };
-    window.geofsWindCorrect = S;   // type this in the console to inspect the live numbers
+    // angle: degrees being added now. limited: something is stopping the normal correction (number turns red).
+    const S = { enabled: true, angle: 0, limited: false };
+    window.geofsWindCorrect = S;
 
     // ---------------------------------------------------------------- flight data
-    function readAir() {
+    function readData() {
         const ac = window.geofs && geofs.aircraft && geofs.aircraft.instance;
-        if (!ac) return null;
-        const ground = ac.velocity || (ac.rigidBody && ac.rigidBody.v_linearVelocity); // m/s [east, north, up]
-        const dir = ac.airVelocityDirection;                                           // unit vector [east, north, up]
+        const wind = window.weather && weather.currentWindVector;            // m/s [east, north, up]
+        if (!ac || !wind) return null;
+        const ground = ac.velocity || (ac.rigidBody && ac.rigidBody.v_linearVelocity);
         // TRUE airspeed from the physics engine, in m/s.
         // Do NOT use geofs.animation.values.kias here: on 4.0 that is indicated airspeed.
         const tas = ac.trueAirSpeed;
+        if (!ground || ![tas, wind[0], wind[1], ground[0], ground[1]].every(Number.isFinite)) return null;
+
+        // Air moving more than 35 deg away from where the nose points means a stall, spin or similar.
+        const airDir = ac.airVelocityDirection;
         const heading = ac.htr ? ac.htr[0] : geofs.animation.values.heading;
-        if (!ground || !dir) return null;
-        const airE = dir[0] * tas, airN = dir[1] * tas;
-        if (![airE, airN, ground[0], ground[1], heading].every(Number.isFinite)) return null;
+        const abnormal = !!airDir && Math.abs(wrap180(bearing(airDir[0], airDir[1]) - heading)) > 35;
+
         return {
-            heading, tas, airE, airN,
-            gndE: ground[0], gndN: ground[1],
-            windE: ground[0] - airE, windN: ground[1] - airN,   // the exact wind the physics is applying
-            onGround: !!ac.groundContact
+            tas,
+            groundSpeed: Math.hypot(ground[0], ground[1]),
+            windSpeed: Math.hypot(wind[0], wind[1]),
+            windToward: bearing(wind[0], wind[1]),
+            onGround: !!ac.groundContact,
+            abnormal
         };
     }
 
     // ---------------------------------------------------------------- wind triangle
-    function updateCorrection(d, course, dt) {
-        const tasHoriz = Math.hypot(d.airE, d.airN);
-        const gs = Math.hypot(d.gndE, d.gndN);
-        const track = bearing(d.gndE, d.gndN);
-        const usable = S.enabled && !d.onGround &&
-            tasHoriz > CFG.minSpeedMs && gs > CFG.minSpeedMs &&
-            Math.abs(wrap180(bearing(d.airE, d.airN) - d.heading)) < 35; // sanity: skip stalls, spins, odd data
-
-        let target = 0, wca = 0;
-        if (usable) {
-            const c = course * RAD;
-            const crossFromLeft = d.windE * Math.cos(c) - d.windN * Math.sin(c); // + pushes you right
-            wca = Math.asin(clamp(-crossFromLeft / tasHoriz, -CFG.maxWcaSin, CFG.maxWcaSin)) / RAD;
-
-            const err = wrap180(course - track);
-            const roll = Math.abs(geofs.animation.values.aroll);
-            if (!S.fresh && Math.abs(err) < 6 && roll < 5) {
-                S.trim = clamp(S.trim + err * dt / CFG.trimSeconds, -CFG.trimLimitDeg, CFG.trimLimitDeg);
-            }
-            target = wca + S.trim;
-        } else {
-            S.trim = 0;
+    // Inputs: true airspeed, the autopilot's desired track, wind speed and direction. Nothing else.
+    function windCorrection(d, desiredTrack) {
+        if (!d || d.onGround || d.abnormal || !(d.tas > CFG.minSpeedMs) || !(d.groundSpeed > CFG.minSpeedMs)) {
+            return { angle: 0, limited: true };
         }
-
-        const step = CFG.slewDegPerSec * dt;
-        S.applied = S.fresh ? target : S.applied + clamp(target - S.applied, -step, step);
-        S.fresh = false;
-
-        S.info = {
-            usable, course, track, heading: wrap360(d.heading), correction: S.applied, wca,
-            tasKt: d.tas * MS_TO_KT,
-            gsKt: gs * MS_TO_KT,
-            windFrom: wrap360(bearing(d.windE, d.windN) + 180),
-            windKt: Math.hypot(d.windE, d.windN) * MS_TO_KT
+        const crosswind = d.windSpeed * Math.sin((d.windToward - desiredTrack) * RAD); // + pushes you right
+        const exact = -Math.asin(clamp(crosswind / d.tas, -1, 1)) / RAD;
+        return {
+            angle: clamp(exact, -CFG.maxWcaDeg, CFG.maxWcaDeg),
+            limited: Math.abs(exact) > CFG.maxWcaDeg
         };
     }
 
@@ -121,13 +98,6 @@
         };
     }
 
-    function reset() {
-        S.applied = 0;
-        S.trim = 0;
-        S.fresh = true;
-        S.info = null;
-    }
-
     // ---------------------------------------------------------------- hooks
     const hooked = new WeakSet();
     let busy = false;
@@ -137,22 +107,22 @@
         hooked.add(ap);
 
         const origUpdate = ap.update;
-        ap.update = function (dt) {
+        ap.update = function () {
             if (busy) return origUpdate.apply(this, arguments);
-            if (!ap.on) { reset(); return origUpdate.apply(this, arguments); }
+            S.angle = 0;
+            S.limited = false;
+            if (!ap.on || !S.enabled) return origUpdate.apply(this, arguments);
 
             let restore = null;
             busy = true;
             try {
                 try {
-                    const d = readAir();
-                    if (d) {
-                        updateCorrection(d, Number(ap.values.course) || 0, clamp(Number(dt) || 0, 0, 0.1));
-                        if (S.applied) restore = shiftHeading(S.applied);
-                    } else {
-                        S.info = null;
-                    }
+                    const result = windCorrection(readData(), Number(ap.values.course) || 0);
+                    S.angle = result.angle;
+                    S.limited = result.limited;
+                    if (S.angle) restore = shiftHeading(S.angle);
                 } catch (e) {
+                    S.limited = true;
                     console.warn('[WindCorr]', e);
                 }
                 return origUpdate.apply(this, arguments);
@@ -161,29 +131,6 @@
                 busy = false;
             }
         };
-
-        const origTurnOn = ap.turnOn;
-        if (typeof origTurnOn === 'function') {
-            ap.turnOn = function () {
-                const wasOn = ap.on;
-                const result = origTurnOn.apply(this, arguments);
-                try {
-                    if (!wasOn && ap.on) {
-                        reset();
-                        const d = readAir();
-                        // The stock AP copies your nose heading into the course box. Replace that with your track.
-                        if (d && S.enabled && CFG.syncCourseOnEngage && !d.onGround &&
-                            Math.hypot(d.gndE, d.gndN) > CFG.minSpeedMs &&
-                            Math.abs(wrap180(ap.values.course - d.heading)) < 1.5) {
-                            ap.setCourse(Math.round(bearing(d.gndE, d.gndN)) % 360, true);
-                        }
-                    }
-                } catch (e) {
-                    console.warn('[WindCorr]', e);
-                }
-                return result;
-            };
-        }
         console.log('[WindCorr] hooked autopilot, GeoFS version', geofs.version);
     }
 
@@ -199,7 +146,6 @@
 
     function setSwitch(on) {
         S.enabled = on;
-        S.trim = 0;
         ui.on.classList.toggle('green-pad', on);
         ui.off.classList.toggle('green-pad', !on);
     }
@@ -272,6 +218,7 @@
             st.borderRadius = '999px';
             st.paddingLeft = st.paddingRight = '0';
             st.textAlign = 'center';
+            ui.color = from.color;
             ui.styled = true;
         }
         const control = ui.control;
@@ -290,10 +237,13 @@
     function refreshField() {
         if (!ui || !ui.control.isConnected) return;
         const ap = window.geofs && geofs.autopilot;
-        const c = ap && ap.on ? Math.round(S.applied) : 0;   // + means nose right of the course
+        const active = !!(ap && ap.on && S.enabled);
+        const c = active ? Math.round(S.angle) : 0;          // + means nose right of the course
         const text = (c > 0 ? '+' : '') + c + '\u00B0';
         if (ui.value.value !== text) ui.value.value = text;
         layoutField();
+        // Red = the correction is paused (on ground, too slow, stall/spin, no data) or capped at the maximum.
+        ui.value.style.color = active && S.limited ? '#ff4d4d' : ui.color || '';
     }
 
     // Keep checking: GeoFS loads slowly, and the autopilot object can be replaced.
